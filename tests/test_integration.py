@@ -18,6 +18,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMockResponse,
 )
 
+from custom_components.teltonika_control.api import TeltonikaConnectionError
 from custom_components.teltonika_control.const import DOMAIN, EVENT_PORTAL_RESULT
 
 from .conftest import (
@@ -392,26 +393,169 @@ async def test_join_known_multi_ap_network_updates_the_password(
         )
 
 
-async def test_join_on_busy_radio_is_rejected(
+def mock_busy_radio(
+    aioclient_mock: Any,
+    client: dict[str, Any],
+    extra: tuple[dict[str, Any], ...] = (),
+    entries: list[dict[str, Any]] | None = None,
+) -> None:
+    """Router whose 2.4 GHz radio holds a normal client with the ID 6."""
+    wireless = [{**i, **client} if i["id"] == "6" else i for i in deepcopy(WIRELESS_CONFIG)]
+    aioclient_mock.get(
+        f"{BASE}/wireless/interfaces/config",
+        json={"success": True, "data": [*wireless, *extra]},
+    )
+    aioclient_mock.get(
+        f"{BASE}/wireless/multi_ap/config", json={"success": True, "data": entries or []}
+    )
+    aioclient_mock.post(f"{BASE}/wireless/multi_ap/config", json=OK)
+    for entry in entries or []:
+        aioclient_mock.put(f"{BASE}/wireless/multi_ap/config/{entry['id']}", json=OK)
+
+
+async def join_other(hass: HomeAssistant, **data: Any) -> None:
+    await hass.services.async_call(
+        DOMAIN,
+        "join_wifi",
+        {
+            "device_id": router_device_id(hass),
+            "radio": "radio0",
+            "ssid": "Other",
+            "password": "pw12345678",
+            **data,
+        },
+        blocking=True,
+    )
+
+
+SECURED = {"encryption": "psk2", "key": "campkey123"}
+
+
+async def test_join_on_busy_radio_switches_to_multi_ap(
     hass: HomeAssistant, aioclient_mock: Any, entry: MockConfigEntry
 ) -> None:
+    mock_busy_radio(aioclient_mock, {**SECURED, "enabled": "0"})
+    aioclient_mock.put(f"{BASE}/wireless/interfaces/config/6", json=OK)
     mock_router(aioclient_mock)
     await setup_entry(hass, entry)
 
-    with pytest.raises(HomeAssistantError, match="already has a Wi-Fi client"):
-        await hass.services.async_call(
-            DOMAIN,
-            "join_wifi",
-            {
-                "device_id": router_device_id(hass),
-                "radio": "radio0",
-                "ssid": "Other",
-                "password": "pw12345678",
-            },
-            blocking=True,
-        )
+    await join_other(hass)
+
+    added = requests(aioclient_mock, "POST", "/wireless/multi_ap/config")
+    assert [c[2]["data"] for c in added] == [
+        {"ssid": "CampWifi", "enabled": "0", "priority": "1", "key": "campkey123"},
+        {"ssid": "Other", "enabled": "1", "priority": "2", "key": "pw12345678"},
+    ]
+    switch = requests(aioclient_mock, "PUT", "/wireless/interfaces/config/6")
+    assert [c[2]["data"] for c in switch] == [
+        {"mode": "multi_ap", "enabled": "1", "scan_time": "60"}
+    ]
+    # The list is filled before the switch: an empty list restarts the service.
+    calls = aioclient_mock.mock_calls
+    assert calls.index(added[-1]) < calls.index(switch[0])
+    assert not requests(aioclient_mock, "POST", "/wireless/actions/join")
+    assert not requests(aioclient_mock, "DELETE", "/wireless/interfaces/config/6")
+
+
+async def test_switch_to_multi_ap_reuses_left_over_entries(
+    hass: HomeAssistant, aioclient_mock: Any, entry: MockConfigEntry
+) -> None:
+    mock_busy_radio(
+        aioclient_mock,
+        SECURED,
+        entries=[{"id": "cfg1", "ssid": "Other", "key": "oldpass123", "priority": "4"}],
+    )
+    aioclient_mock.put(f"{BASE}/wireless/interfaces/config/6", json=OK)
+    mock_router(aioclient_mock)
+    await setup_entry(hass, entry)
+
+    await join_other(hass)
+
+    added = requests(aioclient_mock, "POST", "/wireless/multi_ap/config")
+    assert [(c[2]["data"]["ssid"], c[2]["data"]["priority"]) for c in added] == [
+        ("CampWifi", "5")
+    ]
+    assert requests(aioclient_mock, "PUT", "/wireless/multi_ap/config/cfg1")[0][2] == {
+        "data": {"key": "pw12345678"}
+    }
+
+
+@pytest.mark.parametrize("switched", [False, True])
+async def test_refused_switch_to_multi_ap_is_undone(
+    hass: HomeAssistant,
+    aioclient_mock: Any,
+    entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    switched: bool,
+) -> None:
+    """Refused: the new entries go. Only the answer lost: they stay."""
+    mock_busy_radio(aioclient_mock, SECURED)
+    mock_router(aioclient_mock)
+    await setup_entry(hass, entry)
+    client = entry.runtime_data.client
+    entries: list[dict[str, Any]] = []
+    config = await client.async_wireless_config()
+
+    async def listed() -> list[dict[str, Any]]:
+        return list(entries)
+
+    async def add(**kwargs: Any) -> None:
+        entries.append({"id": f"new{len(entries)}", "ssid": kwargs["ssid"]})
+
+    async def delete(entry_id: str) -> None:
+        entries[:] = [e for e in entries if e["id"] != entry_id]
+
+    async def wireless() -> list[dict[str, Any]]:
+        return config
+
+    async def switch(wireless_id: str) -> None:
+        if switched:
+            config.append(MULTI_AP_RADIO)
+        raise TeltonikaConnectionError("no answer")
+
+    monkeypatch.setattr(client, "async_multi_ap_config", listed)
+    monkeypatch.setattr(client, "async_add_multi_ap", add)
+    monkeypatch.setattr(client, "async_delete_multi_ap", delete)
+    monkeypatch.setattr(client, "async_wireless_config", wireless)
+    monkeypatch.setattr(client, "async_switch_to_multi_ap", switch)
+
+    if switched:
+        await join_other(hass)
+        assert [e["ssid"] for e in entries] == ["CampWifi", "Other"]
+    else:
+        with pytest.raises(HomeAssistantError, match="no answer"):
+            await join_other(hass)
+        assert entries == []
+
+
+@pytest.mark.parametrize(
+    ("client", "extra", "ssid", "message"),
+    [
+        (SECURED, (MULTI_AP_RADIO,), "Other", "belongs to the other radio"),
+        ({"encryption": "wpa2"}, (), "Other", "user login"),
+        ({"encryption": "psk2"}, (), "Other", "does not give its password"),
+        (SECURED, (), "CampWifi", "remove it first"),
+    ],
+)
+async def test_join_on_busy_radio_is_rejected(
+    hass: HomeAssistant,
+    aioclient_mock: Any,
+    entry: MockConfigEntry,
+    client: dict[str, Any],
+    extra: tuple[dict[str, Any], ...],
+    ssid: str,
+    message: str,
+) -> None:
+    mock_busy_radio(aioclient_mock, client, extra)
+    mock_router(aioclient_mock)
+    await setup_entry(hass, entry)
+
+    with pytest.raises(HomeAssistantError, match=message):
+        await join_other(hass, ssid=ssid)
 
     assert not requests(aioclient_mock, "POST", "/wireless/actions/join")
+    assert not requests(aioclient_mock, "POST", "/wireless/multi_ap/config")
+    assert not requests(aioclient_mock, "PUT", "/wireless/interfaces/config/6")
 
 
 async def test_forget_multi_ap_entry_by_ssid(

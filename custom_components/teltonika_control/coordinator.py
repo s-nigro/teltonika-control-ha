@@ -1286,11 +1286,10 @@ class TeltonikaCoordinator(DataUpdateCoordinator[TeltonikaData]):
             await self._async_save_multi_ap(ssid, password)
             return
         if occupant is not None:
-            raise HomeAssistantError(
-                f"Radio {radio} already has a Wi-Fi client "
-                f"({occupant.get('ssid') or occupant.get('id')}). The router allows "
-                "only one client or one Multi AP per radio; remove it first."
+            await self._async_convert_to_multi_ap(
+                wireless_config, occupant, radio, ssid, password
             )
+            return
 
         async with translate_errors():
             created = await self.client.async_join_wifi(
@@ -1314,6 +1313,93 @@ class TeltonikaCoordinator(DataUpdateCoordinator[TeltonikaData]):
                     station.interface_id, METRIC_MOBILE_FIRST
                 )
         await self.async_request_refresh()
+
+    async def _async_convert_to_multi_ap(
+        self,
+        wireless_config: list[dict[str, Any]],
+        occupant: dict[str, Any],
+        radio: str,
+        ssid: str,
+        password: str | None,
+    ) -> None:
+        """Turn the only Wi-Fi client of a radio into a Multi AP with both networks.
+
+        The wireless interface stays the same, so its network interface, firewall
+        zone and failover metric are kept. The list is filled before the switch,
+        because an empty list makes the router service restart in a loop.
+        """
+        old_ssid = occupant.get("ssid")
+        taken = (
+            f"Radio {radio} already has a Wi-Fi client ({old_ssid or occupant.get('id')})"
+        )
+        if not old_ssid or old_ssid == ssid:
+            raise HomeAssistantError(f"{taken}; remove it first.")
+        if any(item.get("mode") == "multi_ap" for item in wireless_config):
+            raise HomeAssistantError(
+                f"{taken}, and the one Multi AP list of the router belongs to the "
+                "other radio. Choose the network in the other band or remove the "
+                "client first."
+            )
+        encryption = str(occupant.get("encryption") or "none")
+        old_key = occupant.get("key") or None
+        if encryption.startswith("wpa"):
+            raise HomeAssistantError(
+                f"{taken} with a user login (WPA Enterprise), which a Multi AP list "
+                "cannot hold; remove it first."
+            )
+        if encryption not in ("none", "owe") and not old_key:
+            raise HomeAssistantError(
+                f"{taken}, and the router does not give its password, so it cannot "
+                "be moved to a Multi AP list; remove it first."
+            )
+
+        wanted = [
+            (str(old_ssid), old_key, str(occupant.get("enabled", "1")) != "0"),
+            (ssid, password, True),
+        ]
+        async with translate_errors():
+            before = await self.client.async_multi_ap_config()
+            known = {e.get("ssid") for e in before}
+            try:
+                for offset, (name, key, enabled) in enumerate(wanted):
+                    if name not in known:
+                        await self.client.async_add_multi_ap(
+                            ssid=name,
+                            password=key,
+                            priority=next_multi_ap_priority(before) + offset,
+                            enabled=enabled,
+                        )
+                await self.client.async_switch_to_multi_ap(str(occupant.get("id")))
+            except TeltonikaError:
+                if not await self._async_undo_multi_ap(before):
+                    raise
+            # Entries left in the list from earlier may carry an old password.
+            keys = {name: key for name, key, _ in wanted if key}
+            for entry in before:
+                if entry.get("ssid") in keys:
+                    await self.client.async_update_multi_ap_key(
+                        str(entry.get("id")), keys[entry["ssid"]]
+                    )
+        await asyncio.sleep(AP_REFRESH_DELAY)
+        await self.async_request_refresh()
+
+    async def _async_undo_multi_ap(self, before: list[dict[str, Any]]) -> bool:
+        """Remove list entries added by a conversion that the router refused.
+
+        Return True when the switch worked after all and only its answer was
+        lost; the router restarts its Wi-Fi for it. The list is kept then.
+        """
+        keep = {str(e.get("id")) for e in before}
+        try:
+            config = await self.client.async_wireless_config()
+            if any(item.get("mode") == "multi_ap" for item in config):
+                return True
+            for entry in await self.client.async_multi_ap_config():
+                if str(entry.get("id")) not in keep:
+                    await self.client.async_delete_multi_ap(str(entry.get("id")))
+        except TeltonikaError as err:
+            _LOGGER.warning("Multi AP list not cleaned up: %s", err)
+        return False
 
     async def _async_save_multi_ap(self, ssid: str, password: str | None) -> None:
         """Add a network to the Multi AP list or update its password."""

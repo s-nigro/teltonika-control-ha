@@ -19,6 +19,8 @@ _LOGGER = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=20)
 ACTION_TIMEOUT = aiohttp.ClientTimeout(total=45)
+# Seconds between two scans of a Multi AP; default of the router web interface.
+MULTI_AP_SCAN_TIME = "60"
 TOKEN_SAFETY_MARGIN = 20
 DEFAULT_TOKEN_LIFETIME = 300
 ERROR_CODE_UNAUTHORIZED = 120
@@ -600,17 +602,37 @@ class TeltonikaClient:
             "DELETE", f"/interfaces/config/{quote(interface_id, safe='')}"
         )
 
+    async def async_switch_to_multi_ap(self, wireless_id: str) -> None:
+        """Turn a Wi-Fi client into a Multi AP that uses the Multi AP list."""
+        await self.async_request(
+            "PUT",
+            f"/wireless/interfaces/config/{quote(wireless_id, safe='')}",
+            json={
+                "data": {
+                    "mode": "multi_ap",
+                    "enabled": "1",
+                    "scan_time": MULTI_AP_SCAN_TIME,
+                }
+            },
+            timeout=ACTION_TIMEOUT,
+        )
+
     async def async_multi_ap_config(self) -> list[dict[str, Any]]:
         """Return the saved networks of a Multi AP radio."""
         return await self._async_list("/wireless/multi_ap/config")
 
     async def async_add_multi_ap(
-        self, *, ssid: str, password: str | None, priority: int
+        self,
+        *,
+        ssid: str,
+        password: str | None,
+        priority: int,
+        enabled: bool = True,
     ) -> None:
         """Add a network to the Multi AP list."""
         payload: dict[str, Any] = {
             "ssid": ssid,
-            "enabled": "1",
+            "enabled": "1" if enabled else "0",
             "priority": str(priority),
         }
         if password:

@@ -967,8 +967,10 @@ the opposite layout (Multi AP on 2.4 GHz, a normal client on 5 GHz) works the
 same way. A router has one Multi AP list, separate from the saved Wi-Fi client
 networks; **Saved networks** shows both, labelled with the band, for example
 `Home (5 GHz, Multi AP)`. The router allows only one client or one Multi AP per radio;
-`join_wifi` tells you when a radio is taken. `forget_wifi` removes Multi AP
-entries by `ssid`. The last entry of the list cannot be removed: an empty list
+`join_wifi` tells you when the list belongs to the other radio. `forget_wifi` removes Multi AP
+entries by `ssid`. If the radio holds a normal client and there is no Multi AP
+list yet, `join_wifi` turns the client into a Multi AP with the old and the new
+network. The last entry of the list cannot be removed: an empty list
 makes the router service restart every few seconds. Remove it in the router
 web interface if you really want an empty list.
 

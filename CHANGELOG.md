@@ -8,6 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-28
+
+### Changed
+
+- **A second Wi-Fi network no longer fails with "Radio ... already has a Wi-Fi
+  client".** When a radio already holds a saved network, adding another one now
+  turns that client into a Multi AP with both networks, and the router connects
+  to the one that is in range. The network interface, its firewall zone and its
+  failover metric stay as they are, and a network that was switched off stays
+  switched off in the list. If the router refuses the switch, the added list
+  entries are removed again. Adding still fails, with a reason, when the saved
+  network uses a user login (WPA Enterprise), when the router does not give its
+  password, or when the one Multi AP list belongs to the other radio.
+
 ## [0.22.1] - 2026-11-22
 
 ### Fixed

@@ -231,7 +231,9 @@ Mobile data stays preferred until you switch to **Wi-Fi first**, so a new
 network never breaks your connection by itself.
 
 A router radio can hold only one Wi-Fi client or one Multi AP list. If a
-radio is already used, the button tells you which network occupies it. On a
+radio already holds a client, the button turns it into a Multi AP list with
+the old and the new network, and the router uses the one in range. The router
+restarts its Wi-Fi for that, so its own Wi-Fi drops out for a moment. On a
 radio that runs in Multi AP mode (the 5 GHz radio of the RUTC50), the network is
 added to the Multi AP list instead, see
 [Multi AP radios](../README.md#multi-ap-radios).
@@ -381,7 +383,7 @@ automatically when the [VPN check](#step-12-optional-vpn-check) fails, is in
 | Router address changed | Use **Reconfigure** on the integration to enter the new address. |
 | Some entities are missing | Modem entities need a modem with a SIM. The priority select needs a saved Wi-Fi client network. Wi-Fi sensors need Wi-Fi hardware. |
 | A button or action fails with a message from the router | The user lacks a right. Give the group write access to the matching page (step 2). |
-| `join_wifi` says a radio already has a client | The router allows one client or one Multi AP list per radio. Remove the existing one first, or use the other radio. |
+| `join_wifi` says a radio already has a client | The client could not be moved to a Multi AP list; the message gives the reason. Remove it first, or use the other radio. |
 | The Internet sensor is off although the router has internet | Home Assistant may not reach the internet through this router, or your network blocks the check URL. Change the URL in the options or empty it. |
 | VPN reachable is off although the tunnel works | The device or port you chose does not answer. Pick an always-on device inside the tunnel's network and a port it answers or rejects (a firewall that silently drops the port looks like a dead tunnel). Do not use the WireGuard endpoint and its UDP port, TCP never reaches it. Check that Home Assistant itself reaches the remote network through this router. |
 | VPN reachable is on although the tunnel looks dead | The name or address resolves to a device on the local network, or Home Assistant reaches the remote network by another route. Use an address that only exists behind the tunnel. |
