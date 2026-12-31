@@ -1,5 +1,7 @@
 # Teltonika Control
 
+**English** | [Deutsch](README.de.md)
+
 [![Validate](https://github.com/BetaHydri/teltonika-control-ha/actions/workflows/validate.yml/badge.svg)](https://github.com/BetaHydri/teltonika-control-ha/actions/workflows/validate.yml)
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/docs/faq/custom_repositories)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -72,8 +74,8 @@ respective owners and are used here only to say which routers are supported.
 - **Hotspot login handling**: detects a campsite or hotel login page (also an
   expired login) and waits until you confirmed it, see
   [Hotspots With a Login Page](#hotspots-with-a-login-page).
-- **Wi-Fi network management**: scan, add and remove networks with entities on
-  a dashboard or with services, see
+- **Wi-Fi network management**: scan, add, connect to and remove networks with
+  entities on a dashboard or with services, see
   [Managing Wi-Fi networks](#managing-wi-fi-networks).
 - **Mobile data and SIM**: modem signal and state, SIM slot, data roaming per
   SIM, the router's failover state and the data volume against your contract,
@@ -81,8 +83,13 @@ respective owners and are used here only to say which routers are supported.
   and [Failover](#failover).
 - **GPS tracking**: a device tracker for the map plus speed, altitude,
   satellites and accuracy, see [GPS](#gps).
+- **Who is in the camper**: a presence tracker for each phone you choose, home
+  while it is connected to the router's Wi-Fi, for a Home Assistant person.
+  See [Presence](#presence-who-is-on-the-wi-fi).
 - **The router's own Wi-Fi**: a switch for each access point that shows the
-  real state, also when you change it in the router web interface.
+  real state, also when you change it in the router web interface, and a
+  **Wi-Fi clients** sensor that counts the devices connected to it and lists
+  them (MAC address, name, IP address, signal) in an attribute.
 - **VPN**: a **VPN reachable** sensor for any site-to-site tunnel, plus state,
   switch and a **Reconnect** button for every WireGuard instance and, untested
   on hardware, for Tailscale, OpenVPN, IPsec and SSTP. See
@@ -349,6 +356,7 @@ automatically.
 | VPN reachable | binary sensor | Only with a VPN check host, see [VPN check](#vpn-check) |
 | VPN latency | sensor | Connect time to the VPN check host in ms. Diagnostic, only with a VPN check host |
 | Access point *name* | switch | The router's own Wi-Fi, real state |
+| Wi-Fi clients *name* | sensor | Number of devices on this access point. The attribute `clients` lists them (`mac`, `hostname`, `ip`, `signal`, `inactive_seconds`) and stays out of the database. Unknown while the router lists no Wi-Fi status |
 | Uplink priority | select | Wi-Fi first or mobile first |
 | Reconnect Wi-Fi | button | Reconnects all saved networks |
 | Scan for Wi-Fi networks | button | Scans with all radios, see [Managing Wi-Fi networks](#managing-wi-fi-networks) |
@@ -356,6 +364,7 @@ automatically.
 | Wi-Fi password | text | Password for the next network; only a mask is shown, never the text |
 | Add selected network | button | Saves the found network with the password |
 | Saved networks | select | Wi-Fi clients and Multi AP list entries saved on the router |
+| Connect selected network | button | Makes the router try the selected saved network now (reconnects that client; a Multi AP entry is moved to the top of the list first) |
 | Remove selected network | button | Removes the selected saved network |
 | Last Wi-Fi action | sensor | Says `Scanning for networks ...` while a scan runs, then the result of the scan, add or remove |
 | Router time | sensor | The router's clock. Diagnostic, disabled by default |
@@ -374,6 +383,7 @@ automatically.
 | Open port forwards | sensor | Number of port forwards that are on; the attribute `rules` lists them |
 | Firewall rules open to the internet | sensor | Number of traffic rules that are on and let outside traffic in; the attribute `rules` lists them |
 | Position | device tracker | Only on routers with GPS, see [GPS](#gps) |
+| *Device* (router) | device tracker | One per device chosen in the options: home while it is on the router's Wi-Fi. See [Presence](#presence-who-is-on-the-wi-fi) |
 | GPS speed, altitude, satellites, accuracy | sensors | Only on routers with GPS. Heading and fix status are disabled by default |
 
 ### Modem (one device per modem)
@@ -637,6 +647,74 @@ If the user of the integration may not read the GPS data, the GPS entities do
 not appear. Give it read access to the GPS page, see the
 [permissions](#router-user-and-permissions).
 
+## Presence: who is on the Wi-Fi
+
+A phone that is connected to the router's own Wi-Fi is in the camper. That is
+more reliable than GPS: it works without a position, without the mobile
+network and without the phone's battery saver deciding when to report.
+
+The router tells which devices are connected to its access points. Choose the
+devices you want in the options (**Devices for presence**). For each one the
+integration creates a device tracker named after the device, for example
+`laptop (router)`. It is `home` while the device is connected to the Wi-Fi of
+the router and `not_home` when it is not.
+
+To use it for people, open **Settings**, **People**, choose the person and add
+the tracker under **Track device**. Home Assistant combines the trackers of a
+person: a tracker that comes from a router wins over the GPS of the phone, so
+the person is `home` as soon as the phone is on the Wi-Fi. In a Home Assistant
+that runs in the camper, `home` means in the camper.
+
+1. Connect the phone to the Wi-Fi of the router.
+2. Open the options of the integration (**Settings**, **Devices & services**,
+   **Teltonika Control**, **Configure**). **Devices for presence** lists the
+   devices the router knows by name and MAC address. A `●` marks the ones that
+   are on the Wi-Fi right now. Choose the phones. A MAC address can also be
+   typed.
+3. Add each new tracker to a person.
+
+Things to know:
+
+- **Minutes until away** (default 1) is how long a device may be missing from
+  the Wi-Fi before it counts as away. Phones in standby drop off the Wi-Fi for a
+  moment, so very short values can make the tracker flap. Set 0 for no delay.
+- **Seconds of silence until away** (default 0, off) is for phones that leave
+  without saying goodbye. The router keeps such a phone in its list until its
+  station inactivity limit runs out, often 5 minutes, so the tracker stays
+  `home` that long. With a value here, a device that sent nothing for longer
+  counts as gone at once (the delay above still applies). A phone in standby
+  can be silent for a long time even while it is in the camper, so do not go
+  below 120 seconds. Watch the tracker's attribute `inactive_seconds` to see
+  how silent your phones get; the debug line
+  `Presence: ... idle_seconds=[...]` shows the same. The other
+  way is the router itself: lower **Station inactivity limit** (`max_inactivity`)
+  of the access point in the router's web interface.
+- A person that is `home` only because of a router tracker has the coordinates
+  of the Home zone, not of the phone. Automations that measure the distance
+  from a person to the vehicle then see the old position. Use the router
+  trackers directly in such automations, see
+  [Alarm by SMS](docs/automation-examples.md#with-the-presence-trackers).
+- Phones use a private Wi-Fi address (random MAC) per network. It stays the same
+  for the router's Wi-Fi, but changes when the phone forgets the network or the
+  setting is switched. Then choose the device again. Switching the private
+  address off for this network avoids it.
+- Only devices on the router's own access points count. A phone on mobile data
+  or on a campsite Wi-Fi is away, and a device on a cable is not found.
+- The tracker is unavailable while the router has not answered the Wi-Fi status.
+- The MAC addresses are not written to the debug log, and the diagnostics hide
+  them. The trackers show them as attributes, as Home Assistant does for every
+  router tracker.
+- Presence comes from the Wi-Fi status that the integration reads with every
+  update, so it adds no load on the router.
+
+Attributes of a tracker: `ip`, `host_name` and `mac` (from the router's lease
+list), `wifi_network`, `wifi_band`, `signal` (dBm) and `inactive_seconds` while
+connected. `inactive_seconds` is how long the router has not heard from the
+device, the value that **Seconds of silence until away** is compared with; watch
+it to choose that value. `signal` and `inactive_seconds` are not kept in the
+history. A tracker you take out of
+the options is removed from Home Assistant.
+
 ## Hotspots With a Login Page
 
 Some free Wi-Fi networks need a click on a landing page. The router cannot do
@@ -685,6 +763,15 @@ dashboard needs no helpers or scripts:
    characters) first". Mobile data stays preferred.
 5. **Last Wi-Fi action** (sensor) shows what is happening and the result, for
    example `Scanning for networks ...`, `Saved Camp5` or `Scan failed: ...`.
+
+To connect to a saved network by hand, for example after arriving at a
+campsite, choose it in **Saved networks** and press **Connect selected
+network**. A Wi-Fi client is reconnected. An entry of the Multi AP list is
+moved to the top of the list (the router tries the list by priority, lowest
+number first) and the Multi AP radio reconnects, so the router does not first
+try every other saved network. The other entries keep their order below it.
+Then use the portal mode to confirm the hotspot login page, see
+[Hotspots With a Login Page](#hotspots-with-a-login-page).
 
 To remove a network, choose it in **Saved networks** and press **Remove
 selected network**. The list holds the Wi-Fi client networks and the entries of
@@ -820,7 +907,8 @@ want numbers and texts in the history, exclude `text.*_sms_number` and
 [recorder](https://www.home-assistant.io/integrations/recorder/#exclude). A
 page of its own with the same fields is
 [dashboards/teltonika-sms.yaml](dashboards/teltonika-sms.yaml); paste it into
-the **Raw configuration editor** of a new dashboard and replace `my_router`. On
+the **Raw configuration editor** of a new dashboard and replace `my_router`
+(`teltonika-sms.de.yaml` has the German entity ID endings). On
 a router with two modems the dashboard cannot choose one: the button refuses
 and says which modems are online. Use the service with `modem` there.
 
@@ -927,9 +1015,15 @@ button in your dashboard (the sample dashboard does).
 
 **Notes.** The router's progress page does not say which version it holds and
 keeps showing the result of an old download. The status therefore shows
-`downloading` for the first seconds after you press **Download firmware**, and
-a failed installation with "Firmware file not found" puts it back to
-`update_available`: download again. If the update server has no stable release
+`downloading` for the first seconds after you press **Download firmware**. It
+also keeps saying "succeeded" for a file that the router has deleted since, for
+example when it restarted after the download. Before the status says `ready`,
+the integration therefore asks the router once whether the file is still there
+(the same check the router's web interface runs after a download, nothing is
+installed). If it is gone, the status stays `update_available`: download again.
+A failed installation with "Firmware file not found" does the same. If the
+router gives no clear answer, the status is left as it is and the check is
+repeated later. If the update server has no stable release
 for your router (it reports the version `newest`), the download asks for the
 latest release instead; the router's own default would download nothing. The
 installation is not tried on real hardware by the author: do it first on a
@@ -998,6 +1092,9 @@ camper home zone. Services take any entity of the router as target.
   [VPN check](#vpn-check).
 - **Mobile data plan (GB)**: optional, the volume of your mobile contract per
   month. See [Mobile data limit](#mobile-data-limit).
+- **Devices for presence**, **Minutes until away** and **Seconds of silence
+  until away**: optional, the devices that are reported as home while they are
+  on the Wi-Fi. See [Presence](#presence-who-is-on-the-wi-fi).
 
 The integration reads the pages one after the other and keeps the load on the
 router low, because a RUTC50 has a weak CPU. If the router still feels slow,

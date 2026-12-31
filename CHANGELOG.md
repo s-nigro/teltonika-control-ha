@@ -1,5 +1,7 @@
 # Changelog
 
+**English** | [Deutsch](CHANGELOG.de.md)
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
@@ -8,7 +10,145 @@ and this project adheres to
 
 ## [Unreleased]
 
-## [0.23.0] - 2026-12-28
+## [0.25.0] - 2026-12-31
+
+Merge of the original (0.24.1 and later) with the changes of the fork.
+
+### Changed
+
+- **The sample dashboard shows the devices on the Wi-Fi in a pop-up.** The list
+  below the **Devices on the Wi-Fi** pill is gone. A third small button with a
+  note icon on the pill opens a pop-up with one table of all devices on both
+  bands: name, MAC address, IP address, band and signal. The
+  [dashboard guide](docs/dashboard.md#pop-up-devices-on-the-wi-fi) shows how to
+  build it.
+
+## [0.24.1] - 2026-12-01
+
+### Added
+
+- **The sample dashboard lists the devices on the Wi-Fi.** Below the **Devices
+  on the Wi-Fi** pill, a card shows each connected device with its name (or MAC
+  address), IP address and signal, read from the `clients` attribute of the
+  Wi-Fi clients sensors. Add one more entity to the list in the card for every
+  further access point.
+
+### Fixed
+
+- **The firmware status no longer drops to unknown while the router downloads
+  the firmware.** During the download the router answers the update page
+  without versions. That answer replaced the known firmware, so the update
+  entity and the **Firmware status** sensor turned unknown for several minutes
+  and **Install firmware** did not become available when the download was
+  done. An answer without versions now keeps the last known firmware
+  information.
+
+## [0.24.0] - 2026-11-29
+
+### Added
+
+- **Wi-Fi clients per access point.** A **Wi-Fi clients** sensor for each of
+  the router's own access points counts the devices connected to it. The
+  attribute `clients` lists them with MAC address, name and IP address (from
+  the DHCP leases), signal and the seconds since the router last heard from the
+  device; it stays out of the database. The count is unknown while the router
+  lists no Wi-Fi status. The sample dashboard has a **Devices on the Wi-Fi**
+  pill with the count per band. Requested in the forum.
+
+- **Dashboards with German entity IDs.** `dashboards/teltonika-control.de.yaml`,
+  `teltonika-firewall.de.yaml` and `teltonika-sms.de.yaml` have the same
+  content as the English files, with the entity ID endings of a Home Assistant
+  that ran in German when the entities were created (for example
+  `uplink_ip_adresse`). `tools/make_dashboards_de.py` generates them from the
+  English files and the German translation, and a test fails when they are
+  out of date. The card labels stay English.
+
+## [0.23.3] - 2026-11-29
+
+### Fixed
+
+- **The integration no longer leaves sessions behind on the router.** RutOS
+  keeps every login as a session until it expires, and some firmware versions
+  renew all of them, so the session daemon grows until a small router runs out
+  of memory and restarts (reported with a RUT901 on 07.24.8; the Home Assistant
+  `teltonika` integration is affected too). The token lasts 299 s, so every
+  router gets a new login about every five minutes. Teltonika Control now
+  closes a session with `POST /logout` when it replaces the token, when the
+  entry is unloaded or reloaded (including a change of the options), when the
+  setup fails and after the check in the setup dialog. A rejected token of a
+  parallel request no longer throws away a fresh one, which would have left
+  another session behind. The logout is best effort: if it fails, nothing
+  else is affected. A firmware that fixes the renewal (Teltonika plans this for
+  07.26) is still the real cure.
+
+## [0.23.2] - 2026-11-23
+
+### Added
+
+- **Presence trackers show `signal` and `inactive_seconds`.** The signal
+  strength in dBm and the seconds since the router last heard from the device,
+  while it is on the Wi-Fi. Use them to choose the value of **Seconds of silence
+  until away**. Both stay out of the recorder history.
+
+## [0.23.1] - 2026-11-23
+
+### Fixed
+
+- **Firmware showed "ready" for a file the router no longer had.** The router's
+  download page keeps saying "succeeded" after the file was deleted, for
+  example by a restart of the router. The status then said `ready` for hours,
+  and **Install firmware** failed with "Firmware file not found in the device".
+  Before the status says `ready`, the integration now checks once per version
+  whether the file is still on the router (the verify step of the router's web
+  interface, it installs nothing). A file that is gone keeps the status at
+  `update_available`; any other answer leaves the status as it is and the check
+  is repeated later. The error of **Install firmware** now says what to do:
+  download again first.
+
+## [0.23.0] - 2026-11-23
+
+### Added
+
+- **Presence: leave the Wi-Fi sooner.** A phone that leaves without saying
+  goodbye stays in the router's list until the router's inactivity limit runs
+  out, often 5 minutes, so its tracker stayed `home` that long. The new option
+  **Seconds of silence until away** (default 0, off) counts a device as gone
+  once it sent nothing for that long. The debug log line `Presence: ...` now
+  shows `idle_seconds` of the chosen devices (no addresses) to help choosing
+  the value.
+
+## [0.22.0] - 2026-11-23
+
+### Added
+
+- **Presence from the Wi-Fi.** Choose devices in the options (**Devices for
+  presence**, from the list of devices the router knows, or by MAC address) and
+  the integration creates a device tracker for each one. It is `home` while the
+  device is connected to one of the router's access points and `not_home`
+  after it was missing for **Minutes until away** (default 1). Assign the
+  trackers to people in Home Assistant: a router tracker wins over the phone's
+  GPS, so a person is `home` in the camper as soon as the phone is on its
+  Wi-Fi. The Wi-Fi status is already read with every update, so this adds no
+  load on the router. A tracker removed from the options is removed from Home
+  Assistant; the MAC addresses are hidden in the diagnostics and not written
+  to the debug log.
+
+## [0.21.1] - 2026-11-22
+
+### Fixed
+
+- **Switching the uplink priority failed while no Wi-Fi was connected.** The
+  router answered the Wi-Fi reconnect with "failed to parse interface device"
+  and Home Assistant showed an error, although the new priority was already
+  saved, and a second saved network was left out. A reconnect that the router
+  refuses no longer stops the change; the priority counts when the Wi-Fi
+  connects.
+
+### Fork s-nigro (also part of 0.25.0)
+
+The following versions were numbered in the fork before the merge.
+
+## [0.23.0-fork] - 2026-12-28
 
 ### Changed
 
@@ -22,7 +162,7 @@ and this project adheres to
   network uses a user login (WPA Enterprise), when the router does not give its
   password, or when the one Multi AP list belongs to the other radio.
 
-## [0.22.1] - 2026-11-22
+## [0.22.1-fork] - 2026-11-22
 
 ### Fixed
 
@@ -32,7 +172,7 @@ and this project adheres to
   The status `1` now counts as connected and `0` as not connected; other
   numbers still leave the state unknown.
 
-## [0.22.0] - 2026-11-22
+## [0.22.0-fork] - 2026-11-22
 
 ### Added
 
@@ -83,6 +223,13 @@ and this project adheres to
 ### Fixed
 
 - Probe tool: `pop_ping_latency` was hidden because "ping" contains "pin".
+
+- **Connect selected network.** A button next to **Saved networks** that makes
+  the router try the selected saved network now instead of after it has tried
+  every other saved network, for example after a move to a new campsite. A
+  Wi-Fi client is reconnected. A Multi AP list entry is moved to the top of the
+  list (priority 1, the others follow in their old order) and the Multi AP
+  radio reconnects. The sample dashboard has a **Connect** button.
 
 ## [0.20.1] - 2026-11-20
 

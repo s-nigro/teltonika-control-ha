@@ -1,5 +1,7 @@
 # Automation examples
 
+**English** | [Deutsch](automation-examples.de.md)
+
 Ready-made automations for Teltonika Control. Replace `my_router` with the
 entity prefix of your router (see **Settings, Devices & services, Teltonika
 Control, Entities**; in another language the endings differ) and the notify
@@ -11,6 +13,8 @@ The rules behind them are on the [best practices](best-practices.md) page.
 - [Hotspot needs a login](#hotspot-needs-a-login)
 - [Wi-Fi lost](#wi-fi-lost)
 - [Uplink changed](#uplink-changed)
+- [Somebody arrives in or leaves the camper](#somebody-arrives-in-or-leaves-the-camper)
+- [Somebody uses the guest Wi-Fi](#somebody-uses-the-guest-wi-fi)
 - [Back to mobile data when the Wi-Fi has no internet](#back-to-mobile-data-when-the-wi-fi-has-no-internet)
 - [VPN to home is down](#vpn-to-home-is-down)
 - [Restart the WireGuard tunnel](#restart-the-wireguard-tunnel)
@@ -21,6 +25,7 @@ The rules behind them are on the [best practices](best-practices.md) page.
 - [Send an SMS when the data volume runs low](#send-an-sms-when-the-data-volume-runs-low)
 - [Send the position by SMS](#send-the-position-by-sms)
 - [Alarm by SMS when the camper moves](#alarm-by-sms-when-the-camper-moves)
+  ([with the presence trackers](#with-the-presence-trackers))
 - [Daily status by SMS](#daily-status-by-sms)
 - [Download new firmware at night](#download-new-firmware-at-night)
 - [Move the home zone with the camper](#move-the-home-zone-with-the-camper)
@@ -134,6 +139,65 @@ automation:
         data:
           message: "{{ trigger.from_state.state }} → {{ trigger.to_state.state }}"
 ```
+
+## Somebody arrives in or leaves the camper
+
+With the phones chosen as [presence](../README.md#presence-who-is-on-the-wi-fi)
+and added to the people, a person changes between `home` and `not_home` when the
+phone joins or leaves the Wi-Fi of the router. In a Home Assistant that runs in
+the camper, `home` means in the camper. This tells you when anybody arrives:
+
+```yaml
+automation:
+  - alias: "Camper: somebody arrived"
+    triggers:
+      - trigger: state
+        entity_id:
+          - person.jan
+          - person.xin
+        from: not_home
+        to: home
+    actions:
+      - action: notify.mobile_app_my_phone
+        data:
+          message: "{{ trigger.to_state.name }} is in the camper"
+```
+
+The trackers of the integration, `device_tracker.laptop_router` for example,
+can also be used directly in a condition or a trigger.
+
+## Somebody uses the guest Wi-Fi
+
+Each access point of the router has a **Wi-Fi clients** sensor with the number
+of connected devices. This sends a message when the first device joins the
+guest Wi-Fi and names the devices (the DHCP name, or the MAC address when the
+router knows none). Replace `my_guest` with the name of your Wi-Fi as it
+appears in the entity ID; there is one sensor per band, so use one trigger entry
+for each (`..._my_guest_2_4_ghz` and `..._my_guest_5_ghz`):
+
+```yaml
+automation:
+  - alias: "Router: somebody is on the guest Wi-Fi"
+    triggers:
+      - trigger: numeric_state
+        entity_id:
+          - sensor.my_router_wi_fi_clients_my_guest_2_4_ghz
+          - sensor.my_router_wi_fi_clients_my_guest_5_ghz
+        above: 0
+    actions:
+      - action: notify.mobile_app_my_phone
+        data:
+          message: >-
+            {{ trigger.to_state.state }} device(s) on the guest Wi-Fi:
+            {% for c in trigger.to_state.attributes.clients -%}
+            {{ c.hostname or c.mac }}{{ ", " if not loop.last else "" }}
+            {%- endfor %}
+```
+
+The trigger fires when the count rises from 0 to 1 or more, not for every
+further device. To see how long a device was quiet, use `inactive_seconds` in
+the same list. The list stays out of the database, so it is only in the state
+the trigger sees, not in the history.
 
 ## Back to mobile data when the Wi-Fi has no internet
 
@@ -515,6 +579,46 @@ the internet; the SMS does not. To get an update while the camper keeps moving,
 add a `time_pattern` trigger (for example every 15 minutes) with the same
 conditions. A person without a position counts as far away, so keep the phone
 location of the people you want to count switched on.
+
+### With the presence trackers
+
+The check "nobody is with the camper" is more reliable with the
+[presence trackers](../README.md#presence-who-is-on-the-wi-fi): a phone on the
+Wi-Fi of the router is in the camper, with or without a GPS position. The
+automation then needs no person positions, only the trackers of the devices
+you chose (replace `device_tracker.me_router` and `device_tracker.partner_router`):
+
+```yaml
+automation:
+  - alias: "Router: alarm when the camper moves and nobody is on its Wi-Fi"
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ distance('device_tracker.my_router_position', 'zone.camper_spot') * 1000 > 200 }}
+        for: "00:03:00"
+    conditions:
+      - condition: state
+        entity_id:
+          - device_tracker.me_router
+          - device_tracker.partner_router
+        state: not_home
+    actions:
+      - action: teltonika_control.send_sms
+        target:
+          entity_id: sensor.my_router_sms_messages
+        data:
+          number: "+491701234567"
+          message: >-
+            ALARM: camper is moving. https://www.google.com/maps?q={{
+              state_attr('device_tracker.my_router_position', 'latitude') | round(6) }},{{
+              state_attr('device_tracker.my_router_position', 'longitude') | round(6) }}
+```
+
+All listed trackers must be `not_home` (the default of a state condition for
+several entities). Know the limits: a phone that stays in the camper keeps the
+alarm silent, and while the router does not answer the Wi-Fi status the
+trackers are `unavailable`, so the condition does not match. The GPS position
+comes from the same router, so in that case there is no position either.
 
 ## Daily status by SMS
 

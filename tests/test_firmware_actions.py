@@ -22,7 +22,7 @@ from custom_components.teltonika_control.const import (
 )
 from custom_components.teltonika_control.models import derive_firmware_download
 
-from .conftest import entity_id, find_device, mock_router
+from .conftest import BASE, entity_id, find_device, mock_router
 from .payloads import SERIAL
 from .test_integration import requests, setup_entry
 
@@ -257,6 +257,50 @@ async def test_status_keeps_going_when_the_update_page_fails_during_a_download(
     assert hass.states.get(entity_id(hass, "update", "firmware")).state != "unknown"
 
 
+@pytest.mark.parametrize("answer", [{"device": []}, {"device": {}}, {"device": None}, {"x": 1}])
+async def test_status_survives_an_update_page_without_versions_during_a_download(
+    hass: HomeAssistant,
+    aioclient_mock: Any,
+    entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: dict[str, Any],
+) -> None:
+    mock_router(aioclient_mock, firmware_progress={"percents": "0", "process": "idle"})
+    await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+    status = entity_id(hass, "sensor", "firmware_state")
+    update = entity_id(hass, "update", "firmware")
+
+    await coordinator.async_download_firmware()
+
+    async def versionless() -> dict[str, Any]:
+        return answer
+
+    progress = iter(
+        [
+            {"percents": "35", "process": "downloading"},
+            {"percents": "90", "process": "verifying"},
+            {"percents": "100", "process": "succeeded"},
+        ]
+    )
+
+    async def running() -> dict[str, Any]:
+        return next(progress)
+
+    monkeypatch.setattr(coordinator.client, "async_firmware_updates", versionless)
+    monkeypatch.setattr(coordinator.client, "async_firmware_progress", running)
+    # Past the settle time, so the progress page counts.
+    coordinator.download_requested_at = time.monotonic() - FIRMWARE_DOWNLOAD_SETTLE - 1
+    for expected in ("downloading", "downloading", "ready"):
+        coordinator._invalidate_config_pages()
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        state = hass.states.get(status)
+        assert state.state == expected
+        assert state.attributes["latest_version"] == "RUTC_R_00.07.27.1"
+        assert hass.states.get(update).attributes["installed_version"] == "RUTC_R_00.07.26.2"
+
+
 async def test_download_progress_alone_is_enough_for_the_status(
     hass: HomeAssistant,
     aioclient_mock: Any,
@@ -342,6 +386,103 @@ async def test_missing_firmware_file_makes_the_old_result_stale(
 
     assert coordinator.firmware_state == "update_available"
     with pytest.raises(HomeAssistantError, match="Download the firmware first"):
+        await coordinator.async_install_firmware()
+
+
+NOT_FOUND = {
+    "success": False,
+    "errors": [{"code": 1, "error": "Firmware file not found in the device."}],
+}
+
+
+async def test_the_downloaded_file_is_checked_once_and_the_status_stays_ready(
+    hass: HomeAssistant, aioclient_mock: Any, entry: MockConfigEntry
+) -> None:
+    mock_router(aioclient_mock)
+    await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+
+    for _ in range(3):
+        await coordinator.async_refresh()
+
+    assert hass.states.get(entity_id(hass, "sensor", "firmware_state")).state == "ready"
+    assert len(requests(aioclient_mock, "POST", "/firmware/actions/verify")) == 1
+    assert not requests(aioclient_mock, "POST", "/firmware/actions/upgrade")
+
+
+async def test_a_file_that_is_gone_is_not_called_ready(
+    hass: HomeAssistant, aioclient_mock: Any, entry: MockConfigEntry
+) -> None:
+    """The router's progress page says succeeded for a file it no longer has."""
+    aioclient_mock.post(f"{BASE}/firmware/actions/verify", status=400, json=NOT_FOUND)
+    mock_router(aioclient_mock)
+    await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+
+    assert hass.states.get(entity_id(hass, "sensor", "firmware_state")).state == (
+        "update_available"
+    )
+    with pytest.raises(HomeAssistantError, match="Download the firmware first"):
+        await coordinator.async_install_firmware()
+    assert not requests(aioclient_mock, "POST", "/firmware/actions/upgrade")
+
+    # A new download starts over and is checked again once it is complete.
+    await coordinator.async_download_firmware()
+    coordinator.download_requested_at = time.monotonic() - FIRMWARE_DOWNLOAD_SETTLE - 1
+    assert coordinator.firmware_state == "ready"
+
+
+async def test_an_unclear_answer_keeps_the_status_and_is_asked_again_later(
+    hass: HomeAssistant, aioclient_mock: Any, entry: MockConfigEntry
+) -> None:
+    aioclient_mock.post(
+        f"{BASE}/firmware/actions/verify",
+        status=500,
+        json={"success": False, "errors": [{"code": 5, "error": "busy"}]},
+    )
+    mock_router(aioclient_mock)
+    await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+    assert hass.states.get(entity_id(hass, "sensor", "firmware_state")).state == "ready"
+    assert len(requests(aioclient_mock, "POST", "/firmware/actions/verify")) == 1
+
+    await coordinator.async_refresh()
+    assert len(requests(aioclient_mock, "POST", "/firmware/actions/verify")) == 1
+
+    coordinator._file_check_retry_at = 0.0
+    await coordinator.async_refresh()
+    assert len(requests(aioclient_mock, "POST", "/firmware/actions/verify")) == 2
+    assert coordinator.firmware_state == "ready"
+
+
+async def test_no_check_while_the_firmware_is_up_to_date(
+    hass: HomeAssistant, aioclient_mock: Any, entry: MockConfigEntry
+) -> None:
+    mock_router(
+        aioclient_mock,
+        firmware={"device": {"stable_version": "RUTC_R_00.07.26.2"}},
+        firmware_progress={"percents": "100", "process": "succeeded"},
+    )
+    await setup_entry(hass, entry)
+
+    assert not requests(aioclient_mock, "POST", "/firmware/actions/verify")
+
+
+async def test_install_with_a_gone_file_explains_what_to_do(
+    hass: HomeAssistant,
+    aioclient_mock: Any,
+    entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mock_router(aioclient_mock)
+    await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+
+    async def refused(keep_settings: bool = True) -> None:
+        raise TeltonikaApiError("Firmware file not found in the device.", status=400)
+
+    monkeypatch.setattr(coordinator.client, "async_firmware_upgrade", refused)
+    with pytest.raises(HomeAssistantError, match="Download firmware again"):
         await coordinator.async_install_firmware()
 
 

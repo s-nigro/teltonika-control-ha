@@ -167,12 +167,40 @@ class TeltonikaClient:
         self._token = token
         self._token_expires_at = time.monotonic() + lifetime - TOKEN_SAFETY_MARGIN
 
+    async def async_logout(self) -> None:
+        """Close the session on the router, best effort.
+
+        RutOS keeps every login as a session until it expires and some
+        firmware versions renew all of them, which makes the session daemon
+        grow until the router runs out of memory. Closing a session as soon as
+        it is not needed avoids that.
+        """
+        token, self._token = self._token, None
+        if token:
+            await self._async_close_session(token)
+
+    async def _async_close_session(self, token: str) -> None:
+        try:
+            async with self._session.post(
+                f"{self._base_url}/logout",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=REQUEST_TIMEOUT,
+            ) as response:
+                _LOGGER.debug("Logout answered HTTP %s", response.status)
+        except (aiohttp.ClientError, TimeoutError) as err:
+            _LOGGER.debug("Logout failed: %s", _describe_error(err))
+
     async def _async_ensure_token(self) -> str:
         if self._token and time.monotonic() < self._token_expires_at:
             return self._token
         async with self._login_lock:
             if not self._token or time.monotonic() >= self._token_expires_at:
+                # The old token is still valid during the safety margin, so
+                # the router can drop its session once the new login worked.
+                old_token = self._token
                 await self.async_login()
+                if old_token:
+                    await self._async_close_session(old_token)
         assert self._token is not None
         return self._token
 
@@ -218,7 +246,9 @@ class TeltonikaClient:
         message, code = _first_error(body)
         self._log_answer(method, path, json, status, started, body, message, code)
         if status == 401 or code == ERROR_CODE_UNAUTHORIZED:
-            self._token = None
+            # A parallel request may already have logged in again.
+            if self._token == token:
+                self._token = None
             if _retry:
                 return await self.async_request(
                     method,
@@ -445,6 +475,17 @@ class TeltonikaClient:
             timeout=ACTION_TIMEOUT,
         )
 
+    async def async_firmware_verify(self) -> dict[str, Any]:
+        """Check the downloaded firmware file; the router answers "not found" without one.
+
+        This is the step the router's web interface runs after a download. It
+        only reads the file and does not install anything.
+        """
+        data = await self.async_request(
+            "POST", "/firmware/actions/verify", timeout=ACTION_TIMEOUT
+        )
+        return data if isinstance(data, dict) else {}
+
     async def async_firmware_upgrade(self, keep_settings: bool = True) -> None:
         """Install the downloaded firmware; the router restarts."""
         await self.async_request(
@@ -639,6 +680,14 @@ class TeltonikaClient:
             payload["key"] = password
         await self.async_request(
             "POST", "/wireless/multi_ap/config", json={"data": payload}
+        )
+
+    async def async_set_multi_ap_priority(self, entry_id: str, priority: int) -> None:
+        """Set the priority of a Multi AP list entry (lower is tried first)."""
+        await self.async_request(
+            "PUT",
+            f"/wireless/multi_ap/config/{quote(entry_id, safe='')}",
+            json={"data": {"priority": str(priority)}},
         )
 
     async def async_update_multi_ap_key(self, entry_id: str, password: str) -> None:

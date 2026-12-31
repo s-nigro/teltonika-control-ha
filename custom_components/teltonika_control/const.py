@@ -37,6 +37,17 @@ CONF_PROBE_URL = "probe_url"
 CONF_VPN_HOST = "vpn_host"
 CONF_VPN_PORT = "vpn_port"
 CONF_DATA_PLAN = "data_plan_gb"
+CONF_TRACKED_DEVICES = "tracked_devices"
+CONF_PRESENCE_DELAY = "presence_delay"
+CONF_PRESENCE_IDLE = "presence_idle"
+
+# Minutes a tracked device may be missing from the Wi-Fi before it counts as away.
+DEFAULT_PRESENCE_DELAY = 1
+MAX_PRESENCE_DELAY = 60
+# Seconds without any traffic after which a device on the Wi-Fi counts as gone;
+# 0 turns it off and leaves the decision to the router.
+DEFAULT_PRESENCE_IDLE = 0
+MAX_PRESENCE_IDLE = 3600
 
 DEFAULT_USERNAME = "admin"
 DEFAULT_SCAN_INTERVAL = 30
@@ -93,6 +104,9 @@ FIRMWARE_INSTALL_TIMEOUT = 1800
 FIRMWARE_INSTALL_GRACE = 600
 # After "Download firmware": seconds until the router's progress page is trusted.
 FIRMWARE_DOWNLOAD_SETTLE = 20
+# Seconds to wait before the downloaded firmware file is checked again after the
+# router gave no clear answer.
+FIRMWARE_VERIFY_RETRY = 300
 # How many of the newest SMS the inbox attribute lists.
 SMS_INBOX_SIZE = 10
 # States of the firmware update sensor, in the order of the process.

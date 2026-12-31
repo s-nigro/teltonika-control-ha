@@ -1,5 +1,7 @@
 # Dashboard for Teltonika Control
 
+**English** | [Deutsch](dashboard.de.md)
+
 A ready-made dashboard for your router. It shows the active uplink, the
 Wi-Fi and mobile data state, and gives you buttons for the actions you need
 on the road: Wi-Fi first or mobile first, hotspot login, restarting the
@@ -31,8 +33,8 @@ Prerequisites for this dashboard only. They are not needed for the
 integration and not for any other dashboard of yours:
 
 - **Bubble Card** (Frontend, HACS) draws the pills and the buttons. The
-  dashboard does not work without it. The SMS and firmware pop-ups need
-  version 3.2.0 or newer.
+  dashboard does not work without it. The SMS, firmware and Wi-Fi devices
+  pop-ups need version 3.2.0 or newer.
 - **Mushroom** (Frontend, HACS) draws the coloured badges at the top. It is
   optional: delete the `badges:` block from the file if you do not want to
   install it.
@@ -90,9 +92,20 @@ Use find and replace in a text editor on a copy of the file:
    once per kind on every router. The **Firewall** pill links to the
    [firewall dashboard](firewall-dashboard.md) and needs only the router prefix.
 
-If Home Assistant runs in another language than English, the ending of each
-entity ID is in that language too (for example `uplink_ip_adresse` in
-German). Compare each ID in the file with your list and fix the ones that
+If Home Assistant runs in German, use the German file
+[dashboards/teltonika-control.de.yaml](../dashboards/teltonika-control.de.yaml)
+instead of the English one. It has the same content with the German entity ID
+endings (for example `uplink_ip_adresse`), so only the placeholders of this
+step are left to replace. The firewall and SMS dashboards have `.de.yaml`
+files too. The German files are generated from the English ones by
+`tools/make_dashboards_de.py`, do not edit them by hand. The cards keep their
+English labels.
+
+If Home Assistant runs in another language than English or German, the ending
+of each entity ID is in that language too. Entity IDs are built from the
+translated entity name in the language Home Assistant used when the entity was
+created, and they do not change when you switch the language later. Compare
+each ID in the file with your list and fix the ones that
 differ. These are the entities the dashboard uses:
 
 | Name in the English interface | Placeholder ID in the file |
@@ -117,6 +130,7 @@ differ. These are the entities the dashboard uses:
 | Reconnect Wi-Fi | `button.my_router_reconnect_wi_fi` |
 | Reboot router | `button.my_router_reboot_router` |
 | Access point (one per Wi-Fi band) | `switch.my_router_access_point_my_wifi_2_4_ghz` |
+| Wi-Fi clients (one per Wi-Fi band) | `sensor.my_router_wi_fi_clients_my_wifi_2_4_ghz` |
 | Operator | `sensor.my_modem_operator` |
 | Network type | `sensor.my_modem_network_type` |
 | Network registration | `sensor.my_modem_network_registration` |
@@ -127,7 +141,8 @@ differ. These are the entities the dashboard uses:
 | Temperature | `sensor.my_modem_temperature` |
 | Data used today, Data used this month (optional) | `sensor.my_router_data_used_today`, `sensor.my_router_data_used_this_month` |
 | Mobile data connected | `binary_sensor.my_modem_mobile_data_connected` |
-| No SIM in the active slot | `binary_sensor.my_modem_no_sim_in_the_active_slot` || Data limit used, data used, reached (optional, per SIM) | `sensor.my_router_data_limit_used_sim_1`, `sensor.my_router_data_used_sim_1`, `binary_sensor.my_router_data_limit_reached_sim_1` |
+| No SIM in the active slot | `binary_sensor.my_modem_no_sim_in_the_active_slot` |
+| Data limit used, data used, reached (optional, per SIM) | `sensor.my_router_data_limit_used_sim_1`, `sensor.my_router_data_used_sim_1`, `binary_sensor.my_router_data_limit_reached_sim_1` |
 | Failover mobile online (optional) | `binary_sensor.my_router_failover_mobile_online` |
 | Open port forwards, firewall rules open to the internet (optional) | `sensor.my_router_open_port_forwards`, `sensor.my_router_firewall_rules_open_to_the_internet` |
 | SMS messages, Firmware (optional) | `sensor.my_router_sms_messages`, `update.my_router_firmware` |
@@ -141,6 +156,7 @@ differ. These are the entities the dashboard uses:
 | Add selected network | `button.my_router_add_selected_network` |
 | Last Wi-Fi action | `sensor.my_router_last_wi_fi_action` |
 | Saved networks | `select.my_router_saved_networks` |
+| Connect selected network | `button.my_router_connect_selected_network` |
 | Remove selected network | `button.my_router_remove_selected_network` |
 | Position | `device_tracker.my_router_position` |
 | GPS speed, altitude, satellites, accuracy | `sensor.my_router_gps_speed`, `_gps_altitude`, `_gps_satellites`, `_gps_accuracy` |
@@ -235,8 +251,12 @@ list. Fix that entity and save again.
   The result pill tells you what happened. Mobile data stays preferred, so a
   new network never breaks your connection by itself.
 - **Saved Wi-Fi networks**: choose a saved network (a Wi-Fi client or an entry
-  of the Multi AP list) and press **Remove**. The last Multi AP entry cannot
-  be removed. Below it, the router's own Wi-Fi has a switch per band.
+  of the Multi AP list) and press **Connect** to make the router try it now
+  (a Multi AP entry moves to the top of the list), or **Remove**. The last
+  Multi AP entry cannot be removed. Below it, the router's own Wi-Fi has a
+  switch per band and a **Devices on the Wi-Fi** pill with the number of
+  connected devices per band. Its note button opens a pop-up with the list of
+  the devices, see [Pop-up: Devices on the Wi-Fi](#pop-up-devices-on-the-wi-fi).
 - **GPS**: a map with the router's position plus speed, altitude, satellites
   and accuracy, on routers with GPS.
 
@@ -259,6 +279,77 @@ prefer a page of its own for the SMS fields, use
 [dashboards/teltonika-sms.yaml](../dashboards/teltonika-sms.yaml) and let the
 pill navigate to it as the firewall pill does.
 
+### Pop-up: Devices on the Wi-Fi
+
+The **Devices on the Wi-Fi** pill shows how many devices are connected per
+band. Its third small button, the **note** (`mdi:note-text`), opens a pop-up
+with one table of every device on both bands: name, MAC address, IP address,
+band and signal. The list stays out of the way until you ask for it instead of
+filling the page below the pill. It needs version 0.24.0 or newer of the
+integration and no helper entity: the table is a template in a markdown card.
+
+![The Devices on the Wi-Fi pill with the note button on the right](images/wifi-devices-pill.png)
+
+![The Devices on the Wi-Fi pop-up](images/wifi-devices-popup.png)
+
+The MAC addresses in the picture are hidden.
+
+To build it:
+
+1. Look up the entity IDs of your **Wi-Fi clients** sensors, one per band
+   (Settings, Devices & services, Entities, search for "Wi-Fi clients").
+2. Add a third small button with the note icon to the pill. It opens the
+   pop-up by its hash:
+
+   ```yaml
+   - entity: sensor.my_router_wi_fi_clients_my_wifi_2_4_ghz
+     icon: mdi:note-text
+     show_icon: true
+     show_name: false
+     show_state: false
+     state_background: false
+     tap_action:
+       action: navigate
+       navigation_path: "#wifi-devices"
+   ```
+
+3. Add the pop-up next to the pill. The template builds one list from the
+   `clients` attribute of every sensor named in its first list; add one more
+   entry for every further access point:
+
+   ```yaml
+   - type: custom:bubble-card
+     card_type: pop-up
+     hash: "#wifi-devices"
+     show_header: false
+     cards:
+       - type: custom:bubble-card
+         card_type: separator
+         name: Devices on the Wi-Fi
+         icon: mdi:devices
+       - type: markdown
+         content: |-
+           {% set ns = namespace(rows=[]) %}
+           {% for entity, band in [('sensor.my_router_wi_fi_clients_my_wifi_2_4_ghz', '2.4 GHz'), ('sensor.my_router_wi_fi_clients_my_wifi_5_ghz', '5 GHz')] %}
+           {% for c in state_attr(entity, 'clients') or [] %}
+           {% set ns.rows = ns.rows + [(band, c)] %}
+           {% endfor %}
+           {% endfor %}
+           {% if ns.rows %}
+           | Name | MAC | IP | Band | Signal |
+           |---|---|---|---|---|
+           {% for band, c in ns.rows -%}
+           | {{ c.hostname or '-' }} | {{ c.mac }} | {{ c.ip or '-' }} | {{ band }} | {{ (c.signal | int ~ ' dBm') if c.signal is not none else '-' }} |
+           {% endfor %}
+           {% else %}
+           No devices on the Wi-Fi.
+           {% endif %}
+   ```
+
+The name and the IP address come from the router's DHCP leases. A device
+without a lease, for example with a fixed IP address, shows a dash for both.
+The signal is the value the router reports for the connection, in dBm.
+
 ### What the small buttons on the right mean
 
 The colour of a pill tells you its state, but not that you can tap it. Every
@@ -271,6 +362,7 @@ pill without one only shows a value:
 | Switch, on or off | A switch with two states, shown as it is now | Data roaming of SIM 1 and SIM 2 |
 | Filled or empty circle | A choice of two: the filled one is active | Wi-Fi first and Mobile first |
 | Text "On" or "Off" | The state of the router's own Wi-Fi per band | Router's own Wi-Fi (2.4 GHz and 5 GHz) |
+| Note (`mdi:note-text`) | Opens a pop-up with a list | Devices on the Wi-Fi |
 
 The small button does the same as the pill, including the confirmation. Pills
 for values (uplink, internet, signal, counters) have no control button; small

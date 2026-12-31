@@ -1,5 +1,7 @@
 # Getting started with Teltonika Control
 
+**English** | [Deutsch](getting-started.de.md)
+
 This guide takes you from a Teltonika RUTC or RUTX router to working
 controls in Home Assistant, one step at a time. It is written for Home
 Assistant users who are not router experts. Plan about 15 minutes.
@@ -131,7 +133,8 @@ the router device. You should see:
   name, signal, band and link speed, plus the binary sensors Wi-Fi connected,
   internet and hotspot login required.
 - The **Uplink priority** select, the **Reconnect Wi-Fi** and **Reboot
-  router** buttons, one switch for each access point and the entities to
+  router** buttons, one switch and one **Wi-Fi clients** sensor (number of
+  connected devices) for each access point and the entities to
   manage Wi-Fi networks (scan, found networks, password, add, saved networks,
   remove, last action).
 - Router health sensors: **Uptime**, **CPU load**, **Memory usage** and
@@ -260,6 +263,15 @@ data:
   password: "the Wi-Fi password"
 ```
 
+### Connect to a saved Wi-Fi network
+
+After arriving at a new place, choose the network in **Saved networks** and
+press **Connect selected network**. The router then tries that network now
+instead of waiting. A Wi-Fi client is reconnected. An entry of a Multi AP list
+is moved to the top of the list first (the router tries the list by priority)
+and the Multi AP radio reconnects.
+**Last Wi-Fi action** shows `Connecting to ... ...`.
+
 ### Remove a Wi-Fi network
 
 Choose the network in **Saved networks** and press **Remove selected
@@ -302,7 +314,27 @@ Go to **Settings**, **Devices & services**, **Teltonika Control**, then
 select **Configure**. The defaults suit most routers. What each option does is
 described in [Options](../README.md#options): the two intervals (raise both if
 a weak router such as the RUTC50 feels slow), the internet check URL, the VPN
-check host and port, and the mobile data plan.
+check host and port, the mobile data plan, and the devices for
+[presence](../README.md#presence-who-is-on-the-wi-fi).
+
+### Show who is in the camper
+
+Choose the phones of your family under **Devices for presence** in the
+options. A phone must have been connected to the Wi-Fi of the router, so that
+the router knows it and the list shows its name. Then add the new trackers
+(`... (router)`) to the people under **Settings**, **People**, **Track
+device**. A person is `home` while the phone is on the Wi-Fi of the router.
+
+Two settings decide how fast a phone that left counts as away. The router keeps
+a phone that left without saying goodbye in its list for several minutes
+(often 5). **Seconds of silence until away** (default 0, off) shortens that:
+a phone that sent nothing for that long counts as gone. Choose it with the
+tracker's attribute `inactive_seconds` and not below 120. **Minutes until away**
+(default 1) is an extra wait on top, so that a phone in standby does not make
+the tracker flap. A person with the router tracker is `home` with the
+coordinates of the Home zone, not of the phone; keep that in mind for
+automations that measure a distance to a person.
+More in [Presence](../README.md#presence-who-is-on-the-wi-fi).
 
 ## Step 11: Optional helpers for a monthly data counter
 
